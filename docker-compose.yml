@@ -1,0 +1,79 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: traffic-postgres
+    environment:
+      POSTGRES_DB: traffic_db
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: pass
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user -d traffic_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - traffic-network
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: traffic-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - traffic-network
+
+  # Traffic Flow Predictor API
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: traffic-api
+    ports:
+      - "8080:8080"
+    environment:
+      - DB_DSN=postgres://user:pass@postgres:5432/traffic_db?sslmode=disable
+      - REDIS_ADDR=redis:6379
+      - SERVER_ADDR=:8080
+      - ENV=production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - traffic-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  traffic-network:
+    driver: bridge
+
